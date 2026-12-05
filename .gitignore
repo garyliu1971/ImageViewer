@@ -44,3 +44,7 @@ nul
 web_backend.log
 web_backend.err.log
 web_backend.pid
+
+# 刮削 / 字幕运行时缓存（后端数据目录，不提交）
+asr_cache/
+scrape_cache/

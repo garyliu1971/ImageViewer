@@ -1,0 +1,5 @@
+# 测试 / CI 依赖：核心 + 轻量可选包（装了能解锁更多测试；缺失时相关测试自动 skip）
+# 重依赖（vosk / sherpa-onnx / faster-whisper / ctranslate2 等）不进 CI——没有对应单测，且下载量大。
+-r requirements.txt
+pymupdf>=1.24    # PDF 渲染测试（test_media_source / test_web_backend / test_rich_pdf_fixture）
+rarfile>=4.0     # rar/cbr 测试（test_web_backend；解压另需 7-Zip，GitHub windows runner 自带）
