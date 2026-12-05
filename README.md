@@ -1,5 +1,7 @@
 # 图片 / 漫画浏览器
 
+[![CI](https://github.com/garyliu-seismic/ImageViewer/actions/workflows/ci.yml/badge.svg)](https://github.com/garyliu-seismic/ImageViewer/actions/workflows/ci.yml)
+
 本地图片 / 漫画阅读器，含 **桌面版**（Python + tkinter）和 **网页版**（单文件 HTML）。
 
 ## 文件说明

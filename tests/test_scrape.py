@@ -675,11 +675,13 @@ class TestEndpoints(Base):
 
     def test_token_is_read_per_request_not_cached(self):
         """TMDB_TOKEN 每次请求时才从环境变量读：不是 import / 启动时缓存。设置后无需重启后端，status 立刻变 true。"""
-        old_env = {k: os.environ.get(k) for k in ("TMDB_TOKEN", "TMDB_API_BASE", "TMDB_IMAGE_BASE", "IV_SCRAPE_DIR")}
+        old_env = {k: os.environ.get(k) for k in ("TMDB_TOKEN", "TMDB_API_BASE", "TMDB_IMAGE_BASE", "IV_SCRAPE_DIR", "IV_TMDB_TOKEN_FILE")}
         wb._scrape.pop("s", None)
         os.environ["IV_SCRAPE_DIR"] = os.path.join(self.tmp, "envscrape")
         os.environ["TMDB_API_BASE"] = self.fake.api_base
         os.environ["TMDB_IMAGE_BASE"] = self.fake.image_base
+        # 隔离令牌文件回退：指向不存在的路径，避免读到开发者机器 %APPDATA% 里的真实令牌
+        os.environ["IV_TMDB_TOKEN_FILE"] = os.path.join(self.tmp, "no_such_token_file")
         try:
             os.environ.pop("TMDB_TOKEN", None)
             self.assertIs(json.loads(http("GET", self.u("/api/scrape/status"))[2])["token_configured"], False)
