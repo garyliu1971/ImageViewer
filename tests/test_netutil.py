@@ -77,8 +77,12 @@ class TestProxyBypass(unittest.TestCase):
 
     def test_control_plain_urllib_fails_with_dead_proxy(self):
         """对照组：同样的环境下，原生 urllib 访问内网地址会被送去死代理 -> 失败（线上 TimeoutError 的成因）。"""
-        with self.assertRaises(urllib.error.URLError):
-            urllib.request.urlopen(self.url, timeout=3)
+        try:
+            urllib.request.urlopen(self.url, timeout=3).close()
+        except urllib.error.URLError:
+            return                                     # 预期：被送去死代理 -> 失败
+        # 某些环境（如 GitHub Windows runner）原生 urllib 对回环地址本来就不走代理，对照组在此无意义
+        self.skipTest("本环境原生 urllib 对 127.0.0.1 不走代理，对照组不适用")
 
     def test_private_host_bypasses_proxy(self):
         with netutil.urlopen(urllib.request.Request(self.url), timeout=5) as r:
