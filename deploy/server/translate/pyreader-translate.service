@@ -1,0 +1,23 @@
+[Unit]
+Description=PyReader / ImageViewer translation proxy (qwen / deepseek)
+After=network-online.target
+
+[Service]
+User=pyreader-translate
+Group=pyreader-translate
+# DASHSCOPE_API_KEY / DEEPSEEK_API_KEY live ONLY here (root:pyreader-translate 0640); never in git.
+EnvironmentFile=/etc/pyreader-translate/env
+Environment=TR_TOKENS_FILE=/etc/pyreader-translate/tokens.json
+ExecStart=/usr/bin/python3 /opt/pyreader-translate/server.py
+Restart=on-failure
+RestartSec=3
+StateDirectory=pyreader-translate
+MemoryMax=200M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/pyreader-translate
+
+[Install]
+WantedBy=multi-user.target

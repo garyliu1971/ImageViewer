@@ -361,3 +361,12 @@ Basic 凭据只在后端 -> 网盘一段使用，不下发、不转发 WWW-Authe
 - **内嵌字幕** `GET /api/media/subtitle?...&stream=&start=`：文字字幕（subrip / ass / mov_text / webvtt）用 ffmpeg 转 WebVTT，出现在原来的字幕下拉里（「内嵌 #n …」），转码流按起点偏移对时；图形字幕（PGS / DVD）列为不支持。
 - **已知限制**：云端文件首次出画面要等 ffmpeg 通过中转读索引（mkv 索引在文件尾时更慢，有 120 秒首字节超时）；拖动 = 重启转码流（几秒延迟，关键帧精度）；提取内嵌字幕要读完整个文件（云端大文件慢，首次后缓存 30 分钟）；HEVC 实时转码耗 CPU（硬件编码器可用时走硬件）；**静态 `/iv/` 页面没有后端，不支持**；「用 VLC 打开」仅 Windows。
 - **测试**：`tests/test_ffmpeg_tools.py`（32，真 ffmpeg + 纯逻辑 + argv 校验）、`tests/test_media_endpoints.py`（18，真 ffmpeg + 假 WebDAV：探测 / 转码 / 起点 / 断开杀进程 / 并发上限 / 参数注入 / 字幕 / nonce / VLC / 凭据不进 argv / 没装 ffmpeg 时 501）、`tests/web_video_ffmpeg_e2e.mjs`（15，真 Chrome）。没装 ffmpeg 时这些测试带原因跳过。
+
+## PDF 朗读双语翻译（qwen / deepseek 可选，分支 `feature/iv-ai-subtitles-jellyfin` 工作区）
+- **功能**：网页版 PDF「AI 朗读」开启双语翻译后，每句朗读时上方浮出对照面板（原文 + 译文）。翻译服务走在线服务器，本地 `web_backend.py` 只做中转（`/translate/v1/*` → `TTS_BASE`），和 TTS/OCR 同一条链路、同一个用户令牌。
+- **翻译服务** `deploy/server/translate/server.py`（`pyreader-translate`，127.0.0.1:8092）：`POST /translate/v1/tr` `{text, provider, target}`。provider 可选 `qwen`（DashScope compatible-mode，默认 `qwen-plus`，`enable_thinking=false`）或 `deepseek`（`deepseek-chat`）；target 可选 `auto/zh/en`（auto：CJK 占比 > 0.3 → en，否则 zh）。服务端固定 system prompt（只输出译文、OCR 错字按上下文纠正、专有名词通行译法）、sha256 令牌 → 用户表、按用户日/月配额、令牌桶限流、并发信号量、LRU 文本缓存（`TR_CACHE_MAX_ENTRIES`，默认 8192）、5xx 重试一次、拒翻检测（422）。`GET /translate/v1/usage` 看配额。
+- **部署材料**：`deploy/server/translate/{env.example,tokens.example.json,pyreader-translate.service}`、`deploy/server/Caddyfile.tr.snippet`（`/translate/*` → 8092，64KB 上限）、`deploy/server/README.md` 部署清单。
+- **前端** `image-viewer.html`：朗读设置弹窗新增「🌐 双语翻译」区（启用勾选 + provider 下拉 + 目标语言下拉，存 `localStorage iv.tts.v1`）；`#trPanel` 对照面板（原文行 + 译文行，可手动关闭）；浏览器端 LRU（`TR_CACHE_MAX=600`）+ 在途请求去重；翻译失败/未启用不影响朗读本身；file:// 静态页不走翻译（无后端中转）。启用翻译要求已配置在线令牌（和 TTS 同一个）。
+- **后端** `web_backend.py`：`_RELAYS` 增加 `translate` 路由（`tr`/`usage`，64KB，60s 超时），`do_GET`/`_write` 前缀放行。
+- **测试**：`deploy/server/tests/test_translate_server.py` 28 项（假上游：鉴权/校验/缓存键含 provider+target/配额/限流/重试/拒翻/usage）；`tests/test_web_backend.py` 增 translate 中转 1 项（全量 376 项绿）；`tests/web_core.test.mjs` 103 项、`web_backend_e2e.mjs` 53 项、`web_demo_check.mjs` 22 项全绿；`web_e2e.mjs` 597/1——唯一失败项「连上本地后端（BE.on）：同一本书的按钮消失」是**工作区里未提交的书架 WebDAV 改动**（`davAvailable()` 去掉了 `!BE.on` 条件）与旧 e2e 期望冲突所致，与翻译功能无关（把该行改回 HEAD 版本后 598/0 全绿）。
+- **未做**：未在真机上用真实 qwen/deepseek key 冒烟；`deploy/server` 部署清单还没在 VM 上执行；桌面版（image_viewer.py）朗读暂无翻译（PDF 朗读本来就是网页版独有）。

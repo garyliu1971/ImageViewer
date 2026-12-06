@@ -779,6 +779,38 @@ def remote_clear_config():
     _remote_cache.pop("webdav", None)
 
 
+# 书架专用 WebDAV（参考 PyReader：书库账号和「云端」视频账号分开存；书架只读，不碰视频那个）
+def shelf_config():
+    cfg = config_store.load_config(CONFIG_PATH) or {}
+    return cfg.get("_shelf_webdav_") or {}
+
+
+def shelf_save_config(base_url, username, password):
+    cfg = config_store.load_config(CONFIG_PATH) or {}
+    cfg["_shelf_webdav_"] = {"base_url": base_url, "username": username, "password": password}
+    config_store.save_config(CONFIG_PATH, cfg)
+    _remote_cache.pop("shelf", None)
+
+
+def shelf_clear_config():
+    cfg = config_store.load_config(CONFIG_PATH) or {}
+    cfg.pop("_shelf_webdav_", None)
+    config_store.save_config(CONFIG_PATH, cfg)
+    _remote_cache.pop("shelf", None)
+
+
+def get_shelf_webdav():
+    if _remote_cache.get("shelf"):
+        return _remote_cache["shelf"]
+    cfg = shelf_config()
+    if not cfg.get("base_url"):
+        return None
+    import remote_source
+    p = remote_source.WebDavProvider(cfg["base_url"], cfg.get("username", ""), cfg.get("password", ""))
+    _remote_cache["shelf"] = p
+    return p
+
+
 def get_webdav(rebuild=False):
     """根据配置构造 WebDavProvider（缓存）。没配置返回 None。"""
     if not rebuild and _remote_cache.get("webdav"):
@@ -807,11 +839,11 @@ def remote_list(path):
     return {"path": path or p.root_path, "entries": out}
 
 
-def remote_open(path, headers=None):
-    """返回 (上游 response, 是否需要关闭)。"""
-    if is_jf_path(path):
+def remote_open(path, headers=None, provider=None):
+    """返回 (上游 response, 是否需要关闭)。provider：书架代理传自己的 WebDAV（不落到「云端」账号上）。"""
+    if provider is None and is_jf_path(path):
         return jf_open(path, headers)
-    p = get_webdav()
+    p = provider or get_webdav()
     if p is None:
         raise RuntimeError("还没配置 WebDAV")
     import remote_types
@@ -1167,10 +1199,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._serve_html()
         if u.path.startswith("/vendor/pdfjs/"):
             return self._serve_pdfjs(u.path)
-        if u.path.startswith(("/tts/v1/", "/ocr/v1/")):
+        if u.path.startswith(("/tts/v1/", "/ocr/v1/", "/translate/v1/")):
             return self._tts_relay(u.path)
         if u.path.startswith("/api/media/in/"):
             return self._media_in(u.path)
+        if u.path.startswith("/api/dav/"):
+            return self._dav_proxy(u.path)
         if u.path == "/api/ping":
             return self._json({"ok": True, "token": self.token, **capabilities()})
         if not self._ok_token(q):
@@ -1183,14 +1217,67 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         return self.do_GET()
 
+    def do_PROPFIND(self):
+        u = urlparse(self.path)
+        if u.path.startswith("/api/dav/"):
+            return self._dav_proxy(u.path)
+        return self._err("未知接口 %s" % u.path, 404)
+
+    def _dav_proxy(self, route):
+        """书架用：把「后端已配置的 WebDAV」以只读方式映射到 /api/dav/<token>/<相对路径>。
+        浏览器发 PROPFIND / GET(Range) 过来，后端加上账号再转给网盘；账号不下发。
+        令牌放在路径里（fetch 不能给 base 带查询串）；只放行 PROPFIND / GET / HEAD，不转发任何写操作。"""
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        parts = route[len("/api/dav/"):].split("/", 1)
+        if urllib.parse.unquote(parts[0]) != self.token:
+            return self._err("缺少 token（请通过后端页面访问）", 403)
+        rest = parts[1] if len(parts) > 1 else ""
+        try:
+            p = get_shelf_webdav()
+            if p is None:
+                return self._err("还没配置书架 WebDAV（先在书架里点「📚 书架账号」）", 404)
+            if ".." in urllib.parse.unquote(rest).split("/"):
+                return self._err("路径不合法", 400)
+            root = p.root_path.rstrip("/")
+            path = root + "/" + rest
+            if self.command != "PROPFIND":
+                return self._remote_data({"path": [path]}, p)
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(min(n, 65536)) if n else b""
+            req = urllib.request.Request(
+                p._url(path), data=body, method="PROPFIND",
+                headers={"Depth": "1", "Authorization": p._auth_header(),
+                         "Content-Type": 'application/xml; charset="utf-8"', "User-Agent": "ImageViewer/1.0"})
+            try:
+                with netutil.urlopen(req, timeout=20) as r:
+                    xml, code = r.read(), r.status
+            except urllib.error.HTTPError as e:
+                return self._err("网盘返回 HTTP %d" % e.code, e.code if e.code in (401, 403, 404) else 502)
+            prefix = "/api/dav/" + parts[0]
+
+            def fix(m):                                    # href：去掉网盘的根路径前缀，换成本代理的前缀
+                h = m.group(2).strip()
+                if "://" in h:
+                    h = urllib.parse.urlsplit(h).path or "/"
+                if root and (h == root or h.startswith(root + "/")):
+                    h = h[len(root):]
+                return m.group(1) + prefix + (h if h.startswith("/") else "/" + h) + m.group(3)
+            text = re.sub(r"(<(?:[\w.-]+:)?href>)([^<]*)(</(?:[\w.-]+:)?href>)", fix, xml.decode("utf-8", "replace"))
+            return self._bytes(text.encode("utf-8"), 'application/xml; charset="utf-8"', code=code if code in (200, 207) else 207)
+        except Exception as e:
+            return self._err("%s: %s" % (type(e).__name__, e), 502)
+
     # 本机页面 -> 线上服务的中转白名单：前缀 -> (允许的接口名, POST 体上限字节, 超时秒)
     _RELAYS = {
         "/tts/v1/": (("speak", "voices", "usage"), 8192, 30),
         "/ocr/v1/": (("page", "usage"), 2 * 1024 * 1024, 45),     # AI 朗读：一页 JPEG 的 base64，最大约 1.6MB
+        "/translate/v1/": (("tr", "usage"), 64 * 1024, 60),        # 双语翻译：一句 ≤2000 字，LLM 翻译较慢，超时放宽
     }
 
     def _tts_relay(self, route):
-        """本机页面的线上服务中转（/tts/v1/* 在线朗读、/ocr/v1/* AI 朗读识别页面）：浏览器不能跨域直连线上（线上不回 CORS 预检），
+        """本机页面的线上服务中转（/tts/v1/* 在线朗读、/ocr/v1/* AI 朗读识别页面、/translate/v1/* 双语翻译）：浏览器不能跨域直连线上（线上不回 CORS 预检），
         所以由本地后端把请求原样转给线上 PyReader 服务。令牌就是请求里的 Authorization，后端不保存、不检查；
         只放行白名单里的接口；请求体上限按路由区分（tts 8KB，ocr 2MB），其余限制不变。"""
         prefix = next((p for p in self._RELAYS if route.startswith(p)), None)
@@ -1345,6 +1432,10 @@ class Handler(BaseHTTPRequestHandler):
                                "base_url": cfg.get("base_url", ""),
                                "username": cfg.get("username", ""),
                                "has_password": bool(cfg.get("password"))})
+        if route == "/api/shelf/config":
+            cfg = shelf_config()
+            return self._json({"ok": True, "connected": bool(cfg.get("base_url")), "base_url": cfg.get("base_url", ""),
+                               "username": cfg.get("username", ""), "has_password": bool(cfg.get("password"))})
         if route == "/api/remote/ls":
             return self._json({"ok": True, **remote_list((q.get("path") or [""])[0])})
         if route == "/api/remote/data":
@@ -1373,7 +1464,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._bytes(data, "text/vtt; charset=utf-8", extra={"Cache-Control": "private, max-age=300"})
         return self._err("未知接口 %s" % route, 404)
 
-    def _remote_data(self, q):
+    def _remote_data(self, q, provider=None):
         """把 WebDAV 字节流式转发给浏览器（图/PDF/视频都能用，保留 Range）。
 
         Basic 凭据只在后端 -> 网盘这一段使用，绝不下发给浏览器（也不转发 WWW-Authenticate，
@@ -1386,7 +1477,7 @@ class Handler(BaseHTTPRequestHandler):
         if rng:
             headers["Range"] = rng
         try:
-            resp = remote_open(path, headers)
+            resp = remote_open(path, headers, provider)
         except urllib.error.HTTPError as e:
             if e.code == 416:
                 self.send_response(416)
@@ -1810,7 +1901,7 @@ class Handler(BaseHTTPRequestHandler):
         self._write(urlparse(self.path).path, parse_qs(urlparse(self.path).query))
 
     def _write(self, route, q):
-        if route.startswith(("/tts/v1/", "/ocr/v1/")) and self.command == "POST":
+        if route.startswith(("/tts/v1/", "/ocr/v1/", "/translate/v1/")) and self.command == "POST":
             return self._tts_relay(route)
         if not self._ok_token(q):
             return self._err("缺少 token", 403)
@@ -1880,6 +1971,21 @@ class Handler(BaseHTTPRequestHandler):
                 p.list_dir_strict(p.root_path)      # 连通性自检：失败就抛出，不保存凭据
                 remote_save_config(url, user, pw)
                 return self._json({"ok": True, "base_url": url, "root": p.root_path})
+            if route == "/api/shelf/config":
+                body = self._read_json_body()
+                url = str(body.get("base_url") or "").strip()
+                if not url:
+                    return self._err("请填写书库 WebDAV 地址")
+                user = str(body.get("username") or "").strip()
+                pw = str(body.get("password") or "")
+                import remote_source
+                p = remote_source.WebDavProvider(url, user, pw)
+                p.list_dir_strict(p.root_path, media_only=False)      # 连通性自检：失败就抛出，不保存凭据
+                shelf_save_config(url, user, pw)
+                return self._json({"ok": True, "base_url": url, "root": p.root_path})
+            if route == "/api/shelf/disconnect":
+                shelf_clear_config()
+                return self._json({"ok": True})
             if route == "/api/remote/disconnect":
                 remote_clear_config()
                 return self._json({"ok": True})
