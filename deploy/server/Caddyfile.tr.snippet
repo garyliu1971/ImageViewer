@@ -1,0 +1,13 @@
+# /translate/ : translation proxy (pyreader-translate, 127.0.0.1:8092). Put right next to the existing
+# `handle_path /ocr/* { ... }`, BEFORE the catch-all WebDAV handle. Back up the Caddyfile, `caddy validate`, then reload.
+# Same-origin with /iv/, so the /iv/ CSP (connect-src 'self') needs no change.
+	handle_path /translate/* {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy 127.0.0.1:8092 {
+			transport http {
+				response_header_timeout 40s
+			}
+		}
+	}
