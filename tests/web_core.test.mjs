@@ -2013,3 +2013,31 @@ test('GBK 字幕走完整链路：字节 -> 解码 -> VTT', () => {
   const vtt = C.subtitleToVtt(C.decodeSubtitle(gbk), 'x.zh.srt');
   assert.ok(vtt.includes('00:00:01.000 --> 00:00:02.000\n你好\n'));
 });
+
+test('翻译错误分类：429 按 code 区分额度用完 / 限流繁忙（回归：不再一律提示“额度已用完”）', () => {
+  assert.match(C.trErrMessage(429, { code: 'daily_cap', retryAfter: 7200 }), /额度已用完.*120 分钟/);
+  assert.match(C.trErrMessage(429, { code: 'monthly_cap' }), /额度已用完/);
+  const busy = C.trErrMessage(429, { code: 'busy', retryAfter: 2 });
+  assert.doesNotMatch(busy, /额度已用完/);
+  assert.match(busy, /频繁|繁忙/);
+  assert.doesNotMatch(C.trErrMessage(429, { code: 'rate_limited', retryAfter: 2 }), /额度已用完/);
+  assert.doesNotMatch(C.trErrMessage(429, null), /额度已用完/);
+  assert.match(C.trErrMessage(401, null), /令牌/);
+  assert.match(C.trErrMessage(422, null), /拒绝/);
+  assert.match(C.trErrMessage(500, null), /HTTP 500/);
+});
+
+test('翻译失败暂停策略：401/403 与额度用完立即暂停（换令牌解除）；连续 3 次失败短暂停；单句问题不暂停', () => {
+  assert.deepEqual(C.trPauseFor(401, null, 1), { ms: 600000, scope: 'token' });
+  assert.equal(C.trPauseFor(403, null, 1).scope, 'token');
+  const cap = C.trPauseFor(429, { code: 'daily_cap', retryAfter: 120 }, 1);
+  assert.deepEqual(cap, { ms: 120000, scope: 'token' });
+  assert.equal(C.trPauseFor(429, { code: 'monthly_cap', retryAfter: 99999999 }, 1).ms, 3600000);
+  assert.equal(C.trPauseFor(429, { code: 'rate_limited', retryAfter: 2 }, 1), null);
+  assert.equal(C.trPauseFor(429, { code: 'busy' }, 2), null);
+  assert.deepEqual(C.trPauseFor(429, { code: 'busy' }, 3), { ms: 30000, scope: 'any' });
+  assert.deepEqual(C.trPauseFor(502, null, 3), { ms: 30000, scope: 'any' });
+  assert.equal(C.trPauseFor(502, null, 2), null);
+  assert.equal(C.trPauseFor(413, null, 9), null);
+  assert.equal(C.trPauseFor(422, null, 9), null);
+});

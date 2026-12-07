@@ -373,6 +373,15 @@
   .btn.hidden { display: none !important; }
   #aiUse { font-size: 11px; color: var(--muted); white-space: nowrap; }
   #aiUse:empty { display: none; }
+  #trPanel { position: fixed; left: 50%; bottom: 118px; transform: translateX(-50%); z-index: 59; width: min(76vw, 780px);
+    padding: 8px 12px; border-radius: 12px; background: rgba(20,22,28,.94); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 4px 18px rgba(0,0,0,.5); }
+  #trPanel.hidden { display: none; }
+  #trHead { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  #trHead .sp { flex: 1; }
+  #trOrig { font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+  #trTrans { font-size: 15px; color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  #trTrans:empty::before { content: '…'; color: var(--muted); }
+  @media (max-width: 640px) { #trPanel { bottom: 100px; width: 92vw; } }
   #ttsSet h3 { font-size: 14px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--border); }
   #ttsSet label.ai-chk { display: flex; gap: 8px; align-items: flex-start; line-height: 1.6; }
   #ttsSet label.ai-chk input { margin-top: 4px; flex: 0 0 auto; }
@@ -529,6 +538,9 @@
   body.has-dav #startShelf, body.has-dav #btnShelf { display: inline-flex; }
   body.has-back #btnBack { display: inline-flex; }
   body.has-dav #startDav { display: inline-flex; }
+  body.has-backend #startDav { display: none; }
+  body.has-backend #shelfAcct { display: inline-flex !important; }
+  #rcloud { z-index: 75; }                           /* 书架里点「书架账号」：要盖在书架上面 */      /* 后端模式的账号入口是「☁ 云端」 */
   #dav .dav-note { color: var(--muted); font-size: 13px; line-height: 1.7; margin-bottom: 4px; }
   #dav .dav-sync { margin-top: 12px; }
   #dav .dav-sync summary { cursor: pointer; font-size: 13px; color: var(--muted); }
@@ -707,6 +719,12 @@
   <button class="btn icon" id="ttsClose" title="关闭朗读条（同时停止）">✕</button>
 </div>
 
+<div id="trPanel" class="hidden" role="region" aria-label="双语翻译">
+  <div id="trHead"><span id="trMeta"></span><span class="sp"></span><button class="btn icon" id="trClose" title="隐藏翻译面板（本次朗读）">✕</button></div>
+  <div id="trOrig"></div>
+  <div id="trTrans"></div>
+</div>
+
 <div id="thumbs"></div>
 <div id="statusbar">
   <span id="statusText">未打开</span>
@@ -878,6 +896,21 @@
     </label>
     <label class="ai-chk"><input type="checkbox" id="aiSkipNotes"> 跳过注文（不朗读【注：……】里的双行小注）</label>
     <p class="dav-note"><span id="aiUsage"></span> <button class="btn" id="aiClear" style="margin-left:8px">清除识别缓存</button></p>
+    <h3>🌐 双语翻译（朗读时显示译文）</h3>
+    <label class="ai-chk"><input type="checkbox" id="trConsent"> 开启双语翻译：我同意正在朗读的句子逐句发送到本站服务器，并转发给所选大模型（通义千问 / DeepSeek）翻译。令牌就是上面的在线语音令牌；翻译结果只缓存在本设备浏览器内存里。</label>
+    <label>翻译引擎
+      <select id="trProvider">
+        <option value="qwen">通义千问（qwen）</option>
+        <option value="deepseek">DeepSeek</option>
+      </select>
+    </label>
+    <label>译文语言
+      <select id="trTarget">
+        <option value="auto">自动（中文→英文，其他→中文）</option>
+        <option value="zh">中文</option>
+        <option value="en">英文</option>
+      </select>
+    </label>
     <p id="ttsSetMsg" class="dav-note"></p>
     <div class="modal-actions">
       <button class="btn" id="ttsTest" style="margin-right:auto">试听</button>
@@ -925,6 +958,7 @@
     <div class="modal-actions">
       <span id="shelfInfo" style="margin-right:auto;font-size:12px;color:var(--muted)"></span>
       <label class="shelf-opt" title="每次打开 /iv/ 先显示书架和上次读到哪"><input type="checkbox" id="shelfHome"> 启动时显示</label>
+      <button class="btn" id="shelfAcct" style="display:none" title="书架专用 WebDAV 书库账号（与「云端」视频账号分开）">📚 书架账号</button>
       <button class="btn" id="shelfReload">刷新</button>
       <button class="btn" data-close="shelf">关闭</button>
     </div>
@@ -941,6 +975,8 @@
       <button class="btn" id="browseUp">上一级</button>
       <button class="btn" id="browseCloud" title="浏览后端已配置的 WebDAV 云端（目前可播放里面的视频）">☁ 云端</button>
       <button class="btn icon" id="browseCloudCfg" title="云端账号设置（WebDAV）">⚙</button>
+      <button class="btn" id="browseJf" title="浏览并播放局域网 Jellyfin / Emby 媒体库（海报、简介、字幕直接用 Jellyfin 自己的）">🎬 Jellyfin</button>
+      <button class="btn icon" id="browseJfCfg" title="Jellyfin 账号设置">⚙</button>
     </div>
     <div id="browseRecent"></div>
     <div class="brow-view" id="browseView">
@@ -1060,6 +1096,10 @@
       <select id="vpSubSel"><option value="-1">无字幕</option></select>
     </label>
     <button class="btn" id="vpSubLoad" title="载入本地字幕 .srt / .vtt / .ass">＋ 载入字幕</button>
+    <button class="btn" id="vpSubAi" title="用 faster-whisper 在本机识别音频生成字幕（需要后端 + ffmpeg + 模型；长视频要等几分钟，生成后会缓存）" hidden>✨ AI 字幕</button>
+    <select id="vpSubAiLang" title="音频语言" hidden>
+      <option value="ja">日语</option><option value="en">英语</option><option value="zh">中文</option><option value="ko">韩语</option>
+    </select>
     <button class="btn" id="vpSubSize" title="字幕大小（点一下切换）">字幕 A</button>
   </div>
 </div>
@@ -1068,12 +1108,12 @@
 <div id="rcloud" class="modal hidden">
   <div class="modal-card" style="max-width:460px">
     <button class="modal-close" data-close="rcloud">✕</button>
-    <h2>云端账号（WebDAV）</h2>
-    <p class="dav-note">连接 AList / 坚果云 / NAS 等的 WebDAV，然后在「☁ 云端」里浏览并播放里面的视频。
+    <h2 id="rcTitle">云端账号（WebDAV）</h2>
+    <p class="dav-note" id="rcNote">连接 AList / 坚果云 / NAS 等的 WebDAV，然后在「☁ 云端」里浏览并播放里面的视频。
       账号只保存在运行后端的这台电脑上（与桌面版共用），不会发给浏览器；建议用<b>只读</b>账号。
       AList 的地址通常是 <code>http://主机:5244/dav</code>（<b>要带 /dav</b>）。</p>
     <div id="rcState"></div>
-    <label>WebDAV 地址<input type="text" id="rcUrl" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.10:5244/dav" inputmode="url"></label>
+    <label><span id="rcUrlLab">WebDAV 地址</span><input type="text" id="rcUrl" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.10:5244/dav" inputmode="url"></label>
     <label>用户名<input type="text" id="rcUser" autocomplete="username" spellcheck="false"></label>
     <label>密码<input type="password" id="rcPass" autocomplete="current-password"></label>
     <p id="rcMsg"></p>
@@ -3002,7 +3042,37 @@
     return { warn: !priv, host: host, scheme: scheme };
   }
 
+  /* ---- 双语翻译的错误分类（纯逻辑，UI 在 trShow 那边） ---- */
+  function trErrMessage(status, body) {
+    var code = body && typeof body.code === 'string' ? body.code : '';
+    var ra = body && Number(body.retryAfter);
+    if (status === 401 || status === 403) return '翻译令牌无效或未开通，请在「朗读设置」里检查在线语音令牌。';
+    if (status === 429) {
+      if (code === 'daily_cap' || code === 'monthly_cap') {
+        return '翻译额度已用完' + (isFinite(ra) && ra > 0 ? '（约 ' + Math.max(1, Math.ceil(ra / 60)) + ' 分钟后恢复）' : '') + '。';
+      }
+      return '翻译请求过于频繁或服务繁忙，稍后自动重试' + (isFinite(ra) && ra > 0 && ra < 90 ? '（约 ' + Math.ceil(ra) + ' 秒）' : '') + '。';
+    }
+    if (status === 413) return '这句太长，没翻译。';
+    if (status === 422) return '这句被模型拒绝翻译。';
+    return '翻译服务暂时不可用（HTTP ' + status + '）。';
+  }
+  /** 一次失败之后要不要暂停发请求：返回 {ms, scope}（scope='token' = 换令牌就解除），或 null = 继续发。
+   *  fails = 连续失败次数（含这次）。 */
+  function trPauseFor(status, body, fails) {
+    var code = body && typeof body.code === 'string' ? body.code : '';
+    var ra = body && Number(body.retryAfter);
+    if (status === 401 || status === 403) return { ms: 600000, scope: 'token' };
+    if (status === 429 && (code === 'daily_cap' || code === 'monthly_cap')) {
+      return { ms: Math.min(3600000, isFinite(ra) && ra > 0 ? ra * 1000 : 600000), scope: 'token' };
+    }
+    if (status === 413 || status === 422) return null;            // 只和这一句有关，不影响下一句
+    if (fails >= 3) return { ms: 30000, scope: 'any' };
+    return null;
+  }
+
   global.IVCore = {
+    trErrMessage: trErrMessage, trPauseFor: trPauseFor,
     parsePropfind: parsePropfind, shelfSplit: shelfSplit, LIB_OPEN_KINDS: LIB_OPEN_KINDS, relJoin: relJoin, shelfCrumbs: shelfCrumbs,
     hash53: hash53, progressDirUrl: progressDirUrl, progressDirChain: progressDirChain, progressUrl: progressUrl, normalizeProgress: normalizeProgress,
     toRemoteProgress: toRemoteProgress, remoteIsNewer: remoteIsNewer,
@@ -4257,7 +4327,7 @@
     var tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
       if (e.key === 'Enter' && !$('#jump').classList.contains('hidden')) { e.preventDefault(); doJump(); }
-      if (e.key === 'Escape') closeModals();
+      if (e.key === 'Escape') escModal();
       return;
     }
     /* 书架开着时，空格 / 方向键 / L 等不要去翻后面的书（Esc 照常关弹窗） */
@@ -4307,7 +4377,7 @@
       case 'End': if (pages.length) showPage(pages.length - 1); break;
       case '?': case 'h': case 'H': toggleModal('help'); break;
       case 'Escape':
-        if (anyModal()) closeModals();
+        if (anyModal()) escModal();
         else document.body.classList.remove('ui-hidden');
         break;
     }
@@ -4316,6 +4386,11 @@
   var MODALS = ['scrDetail', 'scrFix', 'help', 'jump', 'detail', 'browse', 'dav', 'shelf', 'bm', 'ttsSet', 'aiConsent', 'rcloud'];
   function anyModal() {
     return MODALS.some(function (id) { return !$('#' + id).classList.contains('hidden'); });
+  }
+  /* Esc：只关最上面一层（修正匹配 > 详情），其余弹窗照旧一起关；这样在海报墙里看详情时 Esc 回到海报墙，不是整个退出 */
+  function escModal() {
+    var top = ['scrFix', 'scrDetail'].filter(function (id) { return !$('#' + id).classList.contains('hidden'); })[0];
+    if (top) toggleModal(top, false); else closeModals();
   }
   function closeModals() { shelfSeq++; shelfOpenGen++; MODALS.forEach(function (id) { $('#' + id).classList.add('hidden'); }); if (davPending) davFinish(null); }
   function toggleModal(id, force) {
@@ -5085,7 +5160,7 @@
     var list = $('#browseList');
     list.innerHTML = '<div class="browse-empty">读取中…</div>';
     var req = browseRemote ? apiJson('/api/remote/ls', { path: path }).then(function (j) {
-      return { dir: j.path, entries: (j.entries || []).map(function (e) { return { rel: e.rel, name: e.name, kind: e.kind, path: e.path, size: e.size }; }) };
+      return { dir: j.path, parent: j.parent, entries: (j.entries || []).map(function (e) { return { rel: e.rel, name: e.name, kind: e.kind, path: e.path, size: e.size, subs: e.subs }; }) };
     }) : apiJson('/api/ls', { path: path, recursive: '0' });
     return req.then(function (j) {
       if (!browseRemote) browseLocalPath = j.dir;
@@ -5093,10 +5168,12 @@
       $('#browsePath').value = j.dir;
       var rows = [];
       var parent = C.topDir(j.dir.replace(/\\/g, '/').replace(/\/[^/]*$/, ''));
-      if (parent) rows.push({ rel: '..', name: '↑ 上一级', kind: 'up', path: j.dir.replace(/\\/g, '/').replace(/\/[^/]+$/, '') });
+      var upPath = j.dir.replace(/\\/g, '/').replace(/\/[^/]+$/, '');
+      if (j.parent !== undefined) { parent = j.parent; upPath = j.parent; }   /* 服务端给了上一级（Jellyfin 的 id 链）就以它为准 */
+      if (parent) rows.push({ rel: '..', name: '↑ 上一级', kind: 'up', path: upPath });
       (j.entries || []).forEach(function (e) {
         rows.push({ rel: e.rel, name: e.name, kind: e.kind, path: e.path,
-                    size: e.size, dir: e.kind === 'dir' });
+                    size: e.size, dir: e.kind === 'dir', subs: e.subs });
       });
       if (!rows.length) rows.push({ rel: '', name: '（空目录）', kind: 'empty' });
       list.innerHTML = rows.map(function (r, i) {
@@ -5109,6 +5186,7 @@
       }).join('');
       list._rows = rows;
       $('#browseInfo').textContent = (j.entries || []).length + ' 项';
+      syncCloudBtns();
       if (W.on) wallLoad();
       return rows;
     })['catch'](function (e) {
@@ -5345,6 +5423,8 @@
       return '<option value="' + i + '" title="' + esc(s.name) + '">' + esc(it && s.emb == null ? C.subLabel(it.name, s.name) : s.name) + '</option>';
     }).join('');
     sel.value = String(VP.subIdx);
+    var asrOk = !!(BE.on && BE.caps.asr && BE.caps.ffmpeg && BE.caps.ffmpeg.available);
+    $('#vpSubAi').hidden = !asrOk; $('#vpSubAiLang').hidden = !asrOk;
   }
   /** 把 WebVTT 文本挂成 <track>（Blob URL）；null = 关闭字幕 */
   function vpSubAttach(vtt, label) {
@@ -5391,12 +5471,56 @@
       var cur = VP.items[VP.i];
       return vpFetchSub(apiPath('/api/media/subtitle', Object.assign(vpWho(cur), { stream: s.emb, start: VP.tc ? VP.tc.offset : 0 }))).then(use, fail);
     }
+    if (s.asr) {                                           /* AI 字幕：后端缓存的 WebVTT（转码流按起点偏移对时） */
+      var cur2 = VP.items[VP.i];
+      return vpFetchSub(apiPath('/api/media/asr/vtt', Object.assign(vpWho(cur2), { lang: s.asr, start: VP.tc ? VP.tc.offset : 0 }))).then(use, fail);
+    }
     if (s.url) return vpFetchSub(s.url).then(use, fail);
     if (s.file) {
       if (s.file.size > C.SUB_MAX_BYTES) { fail(new Error('字幕文件太大（上限 ' + (C.SUB_MAX_BYTES / 1048576) + ' MB）')); return Promise.resolve(); }
       return s.file.arrayBuffer().then(use, fail);
     }
     return vpFetchSub(apiPath('/api/subtitle', { path: s.remote, name: s.name })).then(use, fail);
+  }
+  /** AI 字幕：POST 启动后台任务 -> 轮询进度 -> 完成后作为一条字幕挂上（后端有缓存，再点秒出） */
+  function vpSubAi() {
+    var it = VP.items[VP.i], seq = VP.seq, btn = $('#vpSubAi');
+    if (!BE.on || !it || !(it.path || it.remotePath) || btn.disabled) return;
+    var lang = $('#vpSubAiLang').value, who = vpWho(it), label = btn.textContent;
+    var langName = { ja: '日语', en: '英语', zh: '中文', ko: '韩语' }[lang] || lang;
+    btn.disabled = true;
+    function done() { btn.disabled = false; btn.textContent = label; }
+    var shown = 0, attached = false;
+    /* 后端边读边识别：识别中就能取到「目前为止」的字幕。第一批出来时自动挂上，之后每批刷新一次
+       （只刷新用户当前选着的这条；用户切到别的字幕就不打扰）。 */
+    function show(final) {
+      var name = 'AI 字幕（' + langName + '）.vtt';
+      var idx = -1;
+      VP.subs.forEach(function (s, i) { if (s.asr === lang) idx = i; });
+      if (idx < 0) { VP.subs.push({ name: name, asr: lang }); idx = VP.subs.length - 1; }
+      vpSubRefresh();
+      if (final || !attached) { attached = true; vpSubSelect(idx); }
+      else if (VP.subIdx === idx) vpSubSelect(idx, true);
+    }
+    function finish() { done(); show(true); }
+    function poll(st) {
+      if (seq !== VP.seq) { done(); return; }                       /* 已切到别的视频；后台任务照跑，结果有缓存 */
+      if (st.state === 'done') { finish(); return; }
+      if (st.state === 'error') {
+        done();
+        if (st.count) show(false);                                   /* 出错前已识别的部分仍可用 */
+        toast('AI 字幕失败：' + (st.error || '未知错误'));
+        return;
+      }
+      if (st.count && st.count > shown) { shown = st.count; show(false); }
+      btn.textContent = st.state === 'queued' ? '✨ 排队中…'
+        : '✨ 识别中 ' + (st.pct || 0) + '%' + (st.count ? '（已出 ' + st.count + ' 条）' : '');
+      setTimeout(function () {
+        apiJson('/api/media/asr', Object.assign({ lang: lang }, who)).then(poll, function (e) { done(); toast('AI 字幕失败：' + e.message); });
+      }, 2000);
+    }
+    btn.textContent = '✨ 启动中…';
+    apiJson('/api/media/asr', {}, 'POST', Object.assign({ lang: lang }, who)).then(poll, function (e) { done(); toast('AI 字幕失败：' + e.message); });
   }
   function vpSubAddFiles(files) {
     var added = -1;
@@ -5468,7 +5592,10 @@
       var stem = r.name.replace(/\.[^.]+$/, '').toLowerCase();
       return { name: r.name, url: apiPath('/api/remote/data', { path: r.path }), remotePath: r.path,
         subs: subRows.filter(function (s) { var b = s.name.replace(/\.[^.]+$/, '').toLowerCase(); return b === stem || b.indexOf(stem + '.') === 0; })
-          .map(function (s) { return { name: s.name, url: apiPath('/api/remote/data', { path: s.path }) }; }) };
+          .map(function (s) { return { name: s.name, url: apiPath('/api/remote/data', { path: s.path }) }; })
+          .concat((r.subs || []).map(function (s) {          /* Jellyfin 自己的字幕（内嵌 / 外挂），由服务器转成 WebVTT */
+            return { name: (s.name || ('字幕 ' + s.index)) + '.vtt', url: apiPath('/api/remote/jfsub', { path: r.path, index: s.index }) };
+          })) };
     });
     var idx = 0;
     items.forEach(function (it, k) { if (it.remotePath === path) idx = k; });
@@ -5603,7 +5730,7 @@
       VP.metaReady = false; vpLoadStop(); vpLoadStart('load');
       var pr = v.play(); if (pr && pr['catch']) pr['catch'](function () {});
       var sub = VP.subs[VP.subIdx];
-      if (sub && sub.emb != null) vpSubSelect(VP.subIdx, true);                /* 内嵌字幕按新起点重新对时 */
+      if (sub && (sub.emb != null || sub.asr)) vpSubSelect(VP.subIdx, true);             /* 内嵌字幕按新起点重新对时 */
       if (p.action === 'transcode_video' && !VP.heavyShown) { VP.heavyShown = true; toast('这个视频的画面编码（' + String(p.video.codec).toUpperCase() + '）浏览器解不了，正在实时转成 H.264：比较耗 CPU / 显卡，请耐心等待'); }
     };
     if (VP.probe) { go(VP.probe); return Promise.resolve(); }
@@ -5627,9 +5754,10 @@
     } else { var v = vpV(); v.currentTime = Math.max(0, Math.min(v.duration || 1e9, sec)); }
   }
   function vpOpenVlc() {
-    var it = VP.items[VP.i]; if (!it || !(it.path || it.remotePath)) return;
-    apiJson('/api/open-external', null, 'POST', vpWho(it)).then(function () { toast('已交给 VLC 打开（这里的播放可以关了）'); },
-      function (e) { toast('用 VLC 打开失败：' + ((e && e.message) || e)); });
+    var it = VP.items[VP.i];
+    if (!it || !(it.path || it.remotePath)) { toast('这个视频不是本机文件 / 云端文件（可能是上传或压缩包里的），没法交给 VLC', 5000); return; }
+    apiJson('/api/open-external', null, 'POST', vpWho(it)).then(function () { toast('已交给 VLC 打开（这里的播放可以关了）', 4000); },
+      function (e) { toast('用 VLC 打开失败：' + ((e && e.message) || e), 6000); });
   }
   (function wireFf() {
     var v = vpV();
@@ -5668,6 +5796,7 @@
     });
     $('#vpSubSel').addEventListener('change', function () { vpSubSelect(parseInt(this.value, 10)); });
     $('#vpSubLoad').addEventListener('click', function () { $('#vpSubInput').click(); });
+    $('#vpSubAi').addEventListener('click', function () { vpSubAi(); });
     $('#vpSubInput').addEventListener('change', function (e) { var fs = e.target.files; vpSubAddFiles(fs); e.target.value = ''; });
     $('#vpSubSize').addEventListener('click', function () {
       vpPrefs.cue = ((vpPrefs.cue == null ? 1 : vpPrefs.cue) + 1) % VP_CUE_SIZES.length; vpSavePrefs(); vpApplyCue();
@@ -5929,7 +6058,8 @@
     var c = lsGet(LS_TTS, null) || {};
     return { engine: c.engine === 'cloud' || c.engine === 'browser' ? c.engine : 'auto', token: typeof c.token === 'string' ? c.token.trim().slice(0, 512) : '',
       voice: typeof c.voice === 'string' && c.voice ? c.voice.slice(0, 120) : 'zh-CN-XiaoxiaoNeural', rate: C.ttsRate(c.rate), consent: !!c.consent,
-      ai: !!c.ai, aiConsent: !!c.aiConsent, aiMode: c.aiMode === 'horizontal' ? 'horizontal' : 'vertical-classical', aiSkipNotes: !!c.aiSkipNotes };
+      ai: !!c.ai, aiConsent: !!c.aiConsent, aiMode: c.aiMode === 'horizontal' ? 'horizontal' : 'vertical-classical', aiSkipNotes: !!c.aiSkipNotes,
+      trConsent: !!c.trConsent, trProvider: c.trProvider === 'deepseek' ? 'deepseek' : 'qwen', trTarget: c.trTarget === 'zh' || c.trTarget === 'en' ? c.trTarget : 'auto' };
   }
   function ttsEngineId(c) { return tts.forced ? 'forced' : c.engine === 'auto' ? (c.token && c.consent ? 'cloud' : 'browser') : c.engine; }
   function ttsEndpoint(path) { return new URL('../tts/v1/' + path, document.baseURI).href; }
@@ -5974,7 +6104,7 @@
     $('#btnTts').classList.toggle('on', state === 'playing' || state === 'paused');
     $('#ttsPlay').textContent = state === 'playing' ? '⏸' : '▶';
     $('#ttsPlay').title = state === 'playing' ? '暂停 (V)' : state === 'paused' ? '继续 (V)' : '朗读 (V)';
-    if (state === 'idle' || state === 'hidden') $('#ttsText').textContent = '';
+    if (state === 'idle' || state === 'hidden') { $('#ttsText').textContent = ''; $('#trPanel').classList.add('hidden'); $('#trOrig').textContent = ''; $('#trTrans').textContent = ''; }
     $('#ttsRate').value = String(ttsCfg().rate);
     if (!$('#ttsRate').value) $('#ttsRate').value = '1';
   }
@@ -6001,7 +6131,7 @@
         tts.own = true;
         try { showPage(i); } finally { tts.own = false; }
       },
-      onSentence: function (s) { $('#ttsText').textContent = s; },
+      onSentence: function (s) { $('#ttsText').textContent = s; trShow(s); },
       onState: function (st, info) {
         if (st === 'notext') {
           if (aiActive()) { toast(ai.failed[info.pno] ? '第 ' + info.pno + ' 页识别失败：' + ai.failed[info.pno] + '，已跳过' : '第 ' + info.pno + ' 页没有识别出文字，已跳过', 4000); return; }
@@ -6021,6 +6151,7 @@
     if (aiActive() && !(cfg.token && cfg.aiConsent)) { if (!cfg.aiConsent) toggleModal('aiConsent', true); else openTtsSet('AI 朗读要用在线语音令牌。'); return; }
     if (id === 'cloud' && !(cfg.token && cfg.consent)) { openTtsSet('在线语音需要填令牌并勾选同意；也可以改用「本机语音」。'); return; }
     var ctx = pages[index].pdf, eng = ttsBuildEngine(id);
+    trReset();
     if (eng.prime) eng.prime();                            // 必须在这次点击 / 按键里：手机浏览器只允许「用户操作」触发的第一次出声
     if (tts.runner && (tts.ctx !== ctx || tts.runnerEngine !== eng)) { tts.runner.stop(); tts.runner = null; }
     if (!tts.runner) { tts.ctx = ctx; tts.runnerEngine = eng; tts.runner = C.createTtsRunner(ttsHost(ctx)); }
@@ -6053,6 +6184,7 @@
     var c = ttsCfg();
     $('#ttsEngine').value = c.engine; $('#ttsToken').value = c.token; $('#ttsVoice').value = c.voice; $('#ttsConsent').checked = c.consent;
     $('#aiConsentChk').checked = c.aiConsent; $('#aiMode').value = c.aiMode; $('#aiSkipNotes').checked = c.aiSkipNotes;
+    $('#trConsent').checked = c.trConsent; $('#trProvider').value = c.trProvider; $('#trTarget').value = c.trTarget;
     $('#aiUsage').textContent = aiUsageText();
     $('#ttsSetMsg').textContent = msg || '';
     toggleModal('ttsSet', true);
@@ -6062,11 +6194,14 @@
   function ttsFormCfg() {
     var old = ttsCfg(), consent = $('#aiConsentChk').checked;
     return { engine: $('#ttsEngine').value, token: $('#ttsToken').value.trim(), voice: $('#ttsVoice').value, consent: $('#ttsConsent').checked, rate: old.rate,
-      ai: old.ai && consent, aiConsent: consent, aiMode: $('#aiMode').value, aiSkipNotes: $('#aiSkipNotes').checked };
+      ai: old.ai && consent, aiConsent: consent, aiMode: $('#aiMode').value, aiSkipNotes: $('#aiSkipNotes').checked,
+      trConsent: $('#trConsent').checked, trProvider: $('#trProvider').value === 'deepseek' ? 'deepseek' : 'qwen',
+      trTarget: $('#trTarget').value === 'zh' || $('#trTarget').value === 'en' ? $('#trTarget').value : 'auto' };
   }
   function ttsSaveSet() {
     var c = ttsFormCfg(), wasAi = ttsCfg().ai;
     if ((c.engine === 'cloud') && !(c.token && c.consent)) { $('#ttsSetMsg').textContent = '在线语音需要填令牌，并勾选同意。'; return false; }
+    if (c.trConsent && !c.token) { $('#ttsSetMsg').textContent = '双语翻译需要在线语音令牌（转发给千问 / DeepSeek 要用），请先填写。'; return false; }
     lsSet(LS_TTS, c);
     toggleModal('ttsSet', false);
     if (wasAi && !c.ai && ai.pager) ai.pager.cancelAll();
@@ -6252,6 +6387,82 @@
     if (tts.runner && tts.runner.state !== 'idle') tts.runner.seek(p); else ttsStart(p);
   }
 
+  /* ================= 双语翻译（朗读时逐句翻译，显示在页面下方的面板里） =================
+     设置里勾选「开启双语翻译」后，朗读的每一句都发到本站 /translate/v1/tr（本地后端中转 → 线上 qwen / deepseek），
+     面板里同时显示原文 + 译文。句子缓存在内存（LRU，换书不持久）；同一句只发一次；翻译失败只提示，不打断朗读。
+     AI 朗读（扫描 PDF）走同一条朗读管线，所以也自动有翻译。 */
+  var tr = { sessionHidden: false, cache: Object.create(null), order: [], inflight: Object.create(null), cur: '', fails: 0, pauseUntil: 0, pauseToken: null, pauseMsg: '' };
+  var TR_CACHE_MAX = 600, TR_MAX_CHARS = 2000;
+  function trEndpoint(path) { return new URL('../translate/v1/' + path, document.baseURI).href; }
+  function trKeyOf(text, c) { return c.trProvider + '|' + c.trTarget + '|' + text; }
+  function trCacheGet(k) {
+    if (!(k in tr.cache)) return undefined;
+    var i = tr.order.indexOf(k);
+    if (i >= 0) { tr.order.splice(i, 1); tr.order.push(k); }
+    return tr.cache[k];
+  }
+  function trCachePut(k, v) {
+    tr.cache[k] = v; tr.order.push(k);
+    while (tr.order.length > TR_CACHE_MAX) { var k2 = tr.order.shift(); if (k2 !== k) delete tr.cache[k2]; }
+  }
+  /* 连续失败 / 令牌无效 / 额度用完 → 暂停发请求（pauseUntil），不再每句都打服务；成功一次就清零 */
+  function trNoteFail(e, c) {
+    tr.fails++;
+    var p = window.IVCore.trPauseFor(e && e.status, e && e.body, tr.fails);
+    if (p) { tr.pauseUntil = Date.now() + p.ms; tr.pauseToken = p.scope === 'token' ? c.token : null; tr.pauseMsg = (e && e.message) || ''; }
+  }
+  function trPaused(c) {
+    if (!tr.pauseUntil) return false;
+    if (Date.now() >= tr.pauseUntil || (tr.pauseToken !== null && tr.pauseToken !== c.token)) { tr.pauseUntil = 0; tr.pauseToken = null; tr.fails = 0; return false; }
+    return true;
+  }
+  function trTranslate(text) {
+    var c = ttsCfg(), k = trKeyOf(text, c);
+    var hit = trCacheGet(k);
+    if (hit !== undefined) return Promise.resolve(hit);
+    if (tr.inflight[k]) return tr.inflight[k];
+    if (location.protocol === 'file:') return Promise.reject(new Error('双语翻译需要联网：请用「启动网页版.bat」（本地后端）或线上站点打开，file:// 模式下连不上翻译服务。'));
+    var p = fetch(trEndpoint('tr'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + c.token },
+      body: JSON.stringify({ text: text.slice(0, TR_MAX_CHARS), provider: c.trProvider, target: c.trTarget })
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.json().then(function (b) { return b; }, function () { return null; }).then(function (b) { var er = new Error(window.IVCore.trErrMessage(res.status, b)); er.status = res.status; er.body = b; throw er; });
+      }
+      return res.json();
+    }).then(function (j) {
+      var t = j && typeof j.text === 'string' ? j.text : '';
+      delete tr.inflight[k];
+      if (!t) throw new Error('翻译服务返回了空译文');
+      trCachePut(k, t);
+      tr.fails = 0;
+      return t;
+    }, function (e) {
+      delete tr.inflight[k];
+      trNoteFail(e, c);
+      throw e;
+    });
+    tr.inflight[k] = p;
+    p['catch'](function () { /* 失败由 trShow 里显示；这里只防 unhandled rejection */ });
+    return p;
+  }
+  /** 每读到一句调一次：更新面板；没开启 / 本次已隐藏 → 只隐藏面板 */
+  function trShow(s) {
+    tr.cur = s;
+    var c = ttsCfg(), on = !!c.trConsent && !tr.sessionHidden;
+    $('#trPanel').classList.toggle('hidden', !on);
+    if (!on) { $('#trOrig').textContent = ''; $('#trTrans').textContent = ''; $('#trMeta').textContent = ''; return; }
+    $('#trMeta').textContent = c.trProvider === 'deepseek' ? 'DeepSeek' : '通义千问';
+    $('#trOrig').textContent = s;
+    var hit = trCacheGet(trKeyOf(s, c));
+    if (hit !== undefined) { $('#trTrans').textContent = hit; return; }
+    $('#trTrans').textContent = '';
+    if (trPaused(c)) { $('#trTrans').textContent = '翻译已暂停：' + tr.pauseMsg; return; }
+    trTranslate(s).then(function (t) { if (tr.cur === s) $('#trTrans').textContent = t; },
+      function (e) { if (tr.cur === s) $('#trTrans').textContent = '翻译失败：' + ((e && e.message) || e); });
+  }
+  function trReset() { tr.sessionHidden = false; tr.cur = ''; $('#trPanel').classList.add('hidden'); }
+
   /* ================= 绑定 ================= */
   function bind2(a, b, fn) { $('#' + a).addEventListener('click', fn); $('#' + b).addEventListener('click', fn); }
   bind2('btnFolder', 'startFolder', openFolder);
@@ -6296,6 +6507,7 @@
     else if (e.target.closest('.bm-go')) bmGo(b);
   });
   $('#btnTts').addEventListener('click', ttsToggle);
+  $('#trClose').addEventListener('click', function () { tr.sessionHidden = true; $('#trPanel').classList.add('hidden'); });
   $('#ttsPlay').addEventListener('click', ttsToggle);
   $('#ttsStop').addEventListener('click', function () { ttsStop(false); });
   $('#ttsClose').addEventListener('click', function () { ttsStop(true); });
@@ -6404,15 +6616,37 @@
   });
   $('#browseOpen').addEventListener('click', function () { browseOpenSel(); });
   /* 云端（后端 WebDAV）账号：后端 POST /api/remote/config 会先连一次自检，成功才保存；密码从不回显 */
+  /* 账号框两用：rcKind = 'dav'（WebDAV / AList）或 'jf'（Jellyfin / Emby；后端只存登录后的 token，不存密码） */
+  var rcKind = 'dav';
+  function rcApi(name) { return (rcKind === 'jf' ? '/api/jellyfin/' : rcKind === 'shelf' ? '/api/shelf/' : '/api/remote/') + name; }
+  function rcSetKind(kind) {
+    rcKind = kind;
+    var jf = kind === 'jf';
+    var sh = kind === 'shelf';
+    $('#rcTitle').textContent = jf ? 'Jellyfin / Emby 账号' : sh ? '书架账号（WebDAV 书库）' : '云端账号（WebDAV）';
+    $('#rcUrlLab').textContent = jf ? 'Jellyfin 地址' : 'WebDAV 地址';
+    $('#rcUrl').placeholder = jf ? 'http://192.168.1.20:8096' : 'http://192.168.1.10:5244/dav';
+    $('#rcNote').innerHTML = sh
+      ? '书架专用的 WebDAV（放漫画 / 书的那个书库），和「☁ 云端」里看视频的账号<b>分开保存</b>、互不影响。' +
+        '账号只保存在运行后端的这台电脑上，不会发给浏览器；建议用<b>只读</b>账号。地址指向书库根目录，例如 <code>http://主机/dav/library</code>。'
+      : jf
+      ? '连接局域网里的 Jellyfin / Emby，然后在「🎬 Jellyfin」里浏览片库并播放。海报、简介、评分和字幕直接用 Jellyfin 自己的（不查 TMDB）。' +
+        '登录成功后后端只保存 token（与桌面版共用），<b>不保存密码</b>。地址形如 <code>http://主机:8096</code>。'
+      : '连接 AList / 坚果云 / NAS 等的 WebDAV，然后在「☁ 云端」里浏览并播放里面的视频。' +
+        '账号只保存在运行后端的这台电脑上（与桌面版共用），不会发给浏览器；建议用<b>只读</b>账号。' +
+        'AList 的地址通常是 <code>http://主机:5244/dav</code>（<b>要带 /dav</b>）。';
+    $('#rcUrl').value = ''; $('#rcUser').value = ''; $('#rcPass').value = '';
+  }
   function rcRefresh() {
-    return apiJson('/api/remote/config').then(function (c) {
+    return apiJson(rcApi('config')).then(function (c) {
       $('#rcState').textContent = c.connected ? '已连接：' + c.base_url + (c.username ? '（' + c.username + '）' : '') : '尚未连接';
       $('#rcDisconnect').disabled = !c.connected;
       if (c.connected) { $('#rcUrl').value = c.base_url; $('#rcUser').value = c.username || ''; }
       return c;
     });
   }
-  function openRcloud(msg) {
+  function openRcloud(msg, kind) {
+    rcSetKind(kind || 'dav');
     $('#rcMsg').textContent = msg || ''; $('#rcPass').value = '';
     toggleModal('rcloud', true);
     rcRefresh()['catch'](function (e) { $('#rcMsg').textContent = '读取配置失败：' + ((e && e.message) || e); });
@@ -6423,7 +6657,7 @@
     return browseTo('');
   }
   function leaveCloud() {
-    browseRemote = false; $('#browseCloud').classList.remove('on');
+    browseRemote = false; $('#browseCloud').classList.remove('on'); $('#browseJf').classList.remove('on');
     return browseTo(browseLocalPath || $('#browsePath').value || '');
   }
   $('#browseCloud').addEventListener('click', function () {
@@ -6433,10 +6667,29 @@
       enterCloud();
     })['catch'](function (e) { toast('读取云端配置失败：' + ((e && e.message) || e)); });
   });
-  $('#browseCloudCfg').addEventListener('click', function () { openRcloud(''); });
+  $('#browseCloudCfg').addEventListener('click', function () { openRcloud('', 'dav'); });
+  /* Jellyfin：虚拟根路径 /jf（目录 = /jf/<id>/<id>…，后端按前缀分流到 Jellyfin） */
+  function inJf() { return browseRemote && /^\/jf(\/|$)/.test(browsePath); }
+  function syncCloudBtns() {
+    var jf = inJf();
+    $('#browseCloud').classList.toggle('on', browseRemote && !jf);
+    $('#browseJf').classList.toggle('on', jf);
+  }
+  function enterJf() {
+    browseRemote = true;
+    return browseTo('/jf');
+  }
+  $('#browseJf').addEventListener('click', function () {
+    if (inJf()) { leaveCloud(); return; }
+    apiJson('/api/jellyfin/config').then(function (c) {
+      if (!c.connected) { openRcloud('先填 Jellyfin 地址和账号（局域网地址，形如 http://192.168.1.20:8096）', 'jf'); return; }
+      enterJf();
+    })['catch'](function (e) { toast('读取 Jellyfin 配置失败：' + ((e && e.message) || e)); });
+  });
+  $('#browseJfCfg').addEventListener('click', function () { openRcloud('', 'jf'); });
   $('#rcConnect').addEventListener('click', function () {
     var url = $('#rcUrl').value.trim(), btn = this;
-    if (!url) { $('#rcMsg').textContent = '请填 WebDAV 地址'; return; }
+    if (!url) { $('#rcMsg').textContent = rcKind === 'jf' ? '请填 Jellyfin 地址' : '请填 WebDAV 地址'; return; }
     if (!/^https?:\/\//i.test(url)) url = 'http://' + url;
     var risk = C.plainHttpRisk(url);
     if (risk.warn && rcArmed !== url) {                  /* 明文 HTTP + 公网地址：要二次确认 */
@@ -6447,14 +6700,18 @@
       return;
     }
     btn.disabled = true; $('#rcMsg').textContent = '正在连接…';
-    apiJson('/api/remote/config', null, 'POST', { base_url: url, username: $('#rcUser').value.trim(), password: $('#rcPass').value }).then(function () {
+    var kindNow = rcKind;
+    apiJson(rcApi('config'), null, 'POST', { base_url: url, username: $('#rcUser').value.trim(), password: $('#rcPass').value }).then(function () {
       $('#rcPass').value = '';
       toggleModal('rcloud', false);
-      toast('云端已连接');
-      if (!$('#browse').classList.contains('hidden')) return enterCloud();
+      toast(kindNow === 'jf' ? 'Jellyfin 已连接' : kindNow === 'shelf' ? '书架已连接' : '云端已连接');
+      if (kindNow === 'shelf') { resetCloudState(); if (!$('#shelf').classList.contains('hidden')) loadShelf(''); else openShelf(); return; }
+      if (!$('#browse').classList.contains('hidden')) return kindNow === 'jf' ? enterJf() : enterCloud();
     }, function (e) {
       var m = String((e && e.message) || e);
-      var hint = /404|Not Found/i.test(m) ? '（地址对吗？AList 要带 /dav，例如 http://主机:5244/dav）'
+      var hint = kindNow === 'jf'
+        ? (/401|Unauthorized/i.test(m) ? '（用户名或密码不对？）' : /404|Not Found/i.test(m) ? '（地址对吗？形如 http://主机:8096，不要带 /web）' : '')
+        : /404|Not Found/i.test(m) ? '（地址对吗？AList 要带 /dav，例如 http://主机:5244/dav）'
         : /401|Unauthorized/i.test(m) ? '（用户名或密码不对？AList 需要在「用户」里开启 WebDAV 读取权限）' : '';
       $('#rcMsg').textContent = '连接失败：' + m + hint;
     }).then(function () { btn.disabled = false; rcArmed = ''; btn.textContent = '连接'; });
@@ -6463,9 +6720,11 @@
   $('#rcUrl').addEventListener('input', function () { rcArmed = ''; $('#rcConnect').textContent = '连接'; });
   $('#rcPass').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('#rcConnect').click(); } });
   $('#rcDisconnect').addEventListener('click', function () {
-    apiJson('/api/remote/disconnect', null, 'POST', {}).then(function () {
+    var wasJf = rcKind === 'jf', wasShelf = rcKind === 'shelf';
+    apiJson(rcApi('disconnect'), null, 'POST', {}).then(function () {
       $('#rcUrl').value = ''; $('#rcUser').value = ''; $('#rcPass').value = '';
-      toggleModal('rcloud', false); toast('已断开并删除云端账号');
+      toggleModal('rcloud', false); toast(wasJf ? '已断开并删除 Jellyfin 账号' : wasShelf ? '已断开并删除书架账号' : '已断开并删除云端账号');
+      if (wasShelf) { resetCloudState(); if (!$('#shelf').classList.contains('hidden')) loadShelf(''); return; }
       if (browseRemote) leaveCloud();
     }, function (e) { $('#rcMsg').textContent = '断开失败：' + ((e && e.message) || e); });
   });
@@ -6529,7 +6788,8 @@
   }
   function wallRestore(ret) {
     browseRemote = !!ret.remote;
-    $('#browseCloud').classList.toggle('on', browseRemote);
+    $('#browseCloud').classList.toggle('on', browseRemote && !/^\/jf(\/|$)/.test(ret.path || ''));
+    $('#browseJf').classList.toggle('on', browseRemote && /^\/jf(\/|$)/.test(ret.path || ''));
     W.sub = ret.sub !== false;
     W.on = !!ret.wall;
     $('#browse').classList.toggle('wall-on', W.on);
@@ -6597,7 +6857,7 @@
       calls++;
       var req = W.remote ? apiJson('/api/remote/ls', { path: d.path }) : apiJson('/api/ls', { path: d.path, recursive: '0' });
       return req.then(function (j) {
-        var es = (j.entries || []).map(function (e) { return { rel: e.rel, name: e.name, kind: e.kind, path: e.path, size: e.size, dir: e.kind === 'dir' }; });
+        var es = (j.entries || []).map(function (e) { return { rel: e.rel, name: e.name, kind: e.kind, path: e.path, size: e.size, dir: e.kind === 'dir', subs: e.subs }; });
         W.dirRows[d.path] = es;
         return es;
       }, function () { return []; });
@@ -7124,6 +7384,12 @@
   }
   /** 取已保存的账号；读不到（隐私模式 / 被禁用）就当没有 */
   function davEnsure() {
+    if (BE.on) {                       /* 本地后端：书库就是后端「☁ 云端」里配置的 WebDAV，经后端 /api/dav/<token>/ 中转（账号不下发浏览器；不做云端进度同步） */
+      return apiJson('/api/shelf/config').then(function (c) {
+        davCfg = c && c.connected ? { base: location.origin + '/api/dav/' + encodeURIComponent(BE.token), library: '', user: '', pass: '', syncDir: '', be: true } : null;
+        davLoaded = true; return davCfg;
+      }, function () { return null; });
+    }
     if (davLoaded) return Promise.resolve(davCfg);
     return davTx('readonly', function (st) { return st.get(DAV_KEY); }).then(function (c) { return c || null; },
       function () { return null; }).then(function (c) { davCfg = c; davLoaded = true; return c; });
@@ -7207,9 +7473,16 @@
       return r;
     }).then(function (r) {
       if (r.ok) { syncSent[key] = at; return; }
-      if (r.status === 401 || r.status === 403) {
+      if (r.status === 401) {
+        /* 密码不对：只停用这一次打开，不写「被拒绝」标记（改对密码保存就能继续），并直接弹出账号框让用户重输 */
+        syncOff = true;
+        toast('进度账号或密码不对（HTTP 401），进度没能同步到云端', 6000);
+        askDav('进度账号或密码不对（HTTP 401），请重新输入「跨设备续读」里的进度账号和密码');
+      } else if (r.status === 403) {
+        /* 403 = 账号没有写权限，或服务器暂时拒绝了访问（短时间内输错太多次密码会被临时封禁）；两者页面分不出来，都如实告诉用户 */
         syncOff = true; lsSet(LS_SYNC_DENIED, syncId(cfg));
-        toast('进度没能同步到云端：这个账号没有写权限。请在「☁ 书库账号」里填一个能写进度文件夹的账号');
+        toast('进度没能同步到云端（HTTP 403）：这个账号没有写权限，或服务器暂时拒绝了访问。'
+          + '换一个能写进度文件夹的账号；若刚输错过密码，稍等几分钟，再在「☁ 书库账号」里点保存重试', 9000);
       }
     }).then(null, function () { /* 网络问题：下次翻页再试 */ });
   }
@@ -7219,6 +7492,7 @@
 
   /** 弹出账号框。保存 -> resolve(cfg)；取消 / Esc / 点遮罩 -> resolve(null)。已经开着就复用同一个 Promise */
   function askDav(msg) {
+    if (BE.on) { openRcloud(msg || '先填书架用的 WebDAV 书库账号', 'shelf'); return Promise.resolve(null); }
     if (davPending) { if (msg) $('#davMsg').textContent = msg; return davPending.promise; }
     var p = {};
     p.promise = new Promise(function (res) { p.resolve = res; });
@@ -7452,7 +7726,7 @@
     });
   }
   function openShelf() {
-    if (BE.on || !/^https?:$/.test(location.protocol)) { toast('云端书架只在 /iv/ 页面（没连本地后端）可用'); return; }
+    if (!/^https?:$/.test(location.protocol)) { toast('云端书架要通过网址（http / https）打开本页才能用'); return; }
     var last = ''; try { last = localStorage.getItem(LS_SHELF) || ''; } catch (e) { last = ''; }
     toggleModal('shelf', true);
     $('#shelfFilter').value = '';
@@ -7471,7 +7745,7 @@
       return cfg || askDav('第一次使用云端书架：请填 WebDAV 账号（建议只读账号）');
     }).then(function (cfg) {
       if (seq !== shelfSeq) return;
-      if (!cfg) { shelfMsg('还没有书库账号。点「☁ 书库账号」填写后再打开书架。'); return; }
+      if (!cfg) { shelfMsg(BE.on ? '书架还没有 WebDAV 账号。点下面的「📚 书架账号」填写。' : '还没有书库账号。点「☁ 书库账号」填写后再打开书架。'); return; }
       return propfind(cfg, rel).then(function (entries) {
         if (seq !== shelfSeq) return;
         shelfData = C.shelfSplit(entries);
@@ -7490,6 +7764,11 @@
           });
         }
         if (e && e.status === 404 && rel) { toast('这个文件夹不存在，回到书库根'); return loadShelf(''); }
+        if (e && e.status === 403) {
+          shelfMsg('服务器拒绝访问（HTTP 403）。<br>可能是这个账号没有权限，也可能是服务器暂时封禁了访问（短时间内输错太多次密码会触发）。<br>'
+            + '请稍等几分钟后点「刷新」；仍不行就在「☁ 书库账号」里检查账号。');
+          return;
+        }
         shelfMsg('读取失败：' + esc((e && e.message) || e) + '。<br>请检查网络 / 账号，或点「刷新」。');
       });
     });
@@ -7560,7 +7839,7 @@
   var sibFlight = null, sibFail = Object.create(null);
   var volGen = 0;                         // 每次作废缓存（换账号 / 忘记 / 刷新）+1；开始列目录时记下它，回来时不一样就丢掉这份旧结果
   function staleErr() { var e = new Error('账号或书库刚变过，请再按一次'); e.stale = true; return e; }
-  function davAvailable() { return /^https?:$/.test(location.protocol) && !BE.on; }
+  function davAvailable() { return /^https?:$/.test(location.protocol); }
   function noAccountErr() { var e = new Error('没有有效的书库账号'); e.noAccount = true; return e; }
   /** 书架 / 换书共用：把一个文件夹的 PROPFIND 结果登记进缓存（最多留 6 个文件夹），返回缓存的书列表 */
   function cacheDir(dirRel, split) {
@@ -7689,11 +7968,11 @@
   syncZoomUI();
   updateInfo();
   detectBackend().then(function () {
-    if (/^https?:$/.test(location.protocol) && !BE.on) document.body.classList.add('has-dav');
+    if (/^https?:$/.test(location.protocol)) document.body.classList.add('has-dav');
     return applyLaunchHash();
   }).then(function (opened) {
     /* Reader 式首页：已经存过账号、没有启动链接、没有打开书 → 直接显示书架（含「继续阅读」）；可在书架里关掉 */
-    if (opened || location.hash || !document.body.classList.contains('has-dav') || !$('#start') || $('#start').classList.contains('hidden')) return;
+    if (opened || location.hash || BE.on || !document.body.classList.contains('has-dav') || !$('#start') || $('#start').classList.contains('hidden')) return;
     var on = true; try { on = localStorage.getItem(LS_HOME) !== '0'; } catch (e) { on = true; }
     if (!on) return;
     return davEnsure().then(function (cfg) { if (cfg && !anyModal()) openShelf(); });
@@ -7724,6 +8003,7 @@
   $('#volNext').addEventListener('click', function () { volStep(1); });
   $('#startShelf').addEventListener('click', openShelf);
   $('#btnShelf').addEventListener('click', openShelf);
+  $('#shelfAcct').addEventListener('click', function () { openRcloud('', 'shelf'); });
   $('#shelfReload').addEventListener('click', function () { resetCloudState(); loadShelf(shelfRel); });
   $('#shelfFilter').addEventListener('input', renderShelf);
   $('#shelfCrumbs').addEventListener('click', function (e) {

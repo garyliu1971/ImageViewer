@@ -10,6 +10,7 @@
 
 import io
 import json
+import re
 import os
 import shutil
 import struct
@@ -642,6 +643,41 @@ class TestAListLikeRelay(FixtureCase):
             self.assertEqual((st, data), (206, self.BLOB[:10]), kw)
             dav.stop()
 
+    def test_dav_proxy_for_shelf(self):
+        """书架在后端模式：/api/dav/<token>/<相对路径> 代理 PROPFIND / GET(Range)，href 换成代理前缀，账号不下发，令牌错回 403。"""
+        for kw in ({}, {"trailing_slash_dirs": True, "absolute_href": True}):
+            wb._remote_cache.clear()
+            dav, root = self._dav(**kw)
+            base = self.base + "/api/dav/" + urllib.parse.quote(self.token)
+            # 书架账号和「云端」账号分开存：只配了云端时，书架代理不能偷用它
+            with self.assertRaises(urllib.error.HTTPError) as cm0:
+                urllib.request.urlopen(urllib.request.Request(base + "/", method="PROPFIND"), timeout=10)
+            self.assertEqual(cm0.exception.code, 404)
+            st, body = http_post(self.base + "/api/shelf/config",
+                                 {"base_url": root, "username": "u", "password": "p"}, token=self.token)
+            self.assertEqual(st, 200, body)
+            st, _, body = http_get(self.base + "/api/shelf/config", self.token)
+            self.assertTrue(json.loads(body)["connected"] and "password" not in json.loads(body))
+            rel = "/" + urllib.parse.quote("百度网盘") + "/" + urllib.parse.quote("电影") + "/"
+            req = urllib.request.Request(base + rel, method="PROPFIND", headers={"Depth": "1"},
+                                         data=b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>')
+            with urllib.request.urlopen(req, timeout=10) as r:
+                self.assertEqual(r.status, 207, kw)
+                xml = r.read().decode("utf-8")
+            hrefs = re.findall(r"<(?:\w+:)?href>([^<]*)<", xml)
+            self.assertTrue(hrefs and all(h.startswith("/api/dav/" + urllib.parse.quote(self.token) + "/") for h in hrefs), (hrefs, kw))
+            self.assertTrue(any(urllib.parse.unquote(h).endswith("大片.mp4") for h in hrefs), hrefs)
+            self.assertNotIn("Authorization", xml)
+            st, _, data = http_get(base + rel + urllib.parse.quote("大片.mp4"), None, {"Range": "bytes=0-9"})
+            self.assertEqual((st, data), (206, self.BLOB[:10]), kw)
+            bad = urllib.request.Request(self.base + "/api/dav/nope" + rel, method="PROPFIND")
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(bad, timeout=10)
+            self.assertEqual(cm.exception.code, 403)
+            st, _ = http_post(self.base + "/api/shelf/disconnect", {}, token=self.token)
+            self.assertEqual(st, 200)
+            dav.stop()
+
 
 class TestHttpApi(FixtureCase):
     @classmethod
@@ -784,6 +820,62 @@ class TestHttpApi(FixtureCase):
             with urllib.request.urlopen(req, timeout=10) as r:
                 self.assertEqual((r.status, json.loads(r.read())["pagesLimit"]), (200, 300))
             self.assertEqual(seen["get"], ("/ocr/v1/usage", "Bearer good"))
+        finally:
+            up.shutdown()
+            if old is None: os.environ.pop("IV_TTS_BASE", None)
+            else: os.environ["IV_TTS_BASE"] = old
+
+    def test_translate_relay_forwards_bearer_body_and_caps(self):
+        import http.server, threading
+        seen = {}
+
+        class Up(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def do_GET(self):
+                seen["get"] = (self.path, self.headers.get("Authorization"))
+                data = b'{"sentencesToday":1,"sentencesLimit":1000}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                seen["auth"], seen["path"], seen["body"] = self.headers.get("Authorization"), self.path, self.rfile.read(n)
+                data = b'{"text":"ok"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        up = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Up)
+        threading.Thread(target=up.serve_forever, daemon=True).start()
+        old = os.environ.get("IV_TTS_BASE")
+        os.environ["IV_TTS_BASE"] = "http://127.0.0.1:%d" % up.server_address[1]
+        try:
+            def post(path, auth, body):
+                req = urllib.request.Request(self.base + path, data=body, method="POST",
+                                             headers={"Authorization": auth, "Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return r.status, r.read()
+                except urllib.error.HTTPError as e:
+                    return e.code, e.read()
+            body = b'{"text":"hi","provider":"qwen","target":"auto"}'
+            self.assertEqual(post("/translate/v1/tr", "Bearer good", body), (200, b'{"text":"ok"}'))
+            self.assertEqual((seen["path"], seen["auth"], seen["body"]), ("/translate/v1/tr", "Bearer good", body))
+            self.assertEqual(post("/translate/v1/evil", "Bearer good", b"{}")[0], 404)   # 只放行 tr / usage
+            try:
+                self.assertEqual(post("/translate/v1/tr", "Bearer good", b"x" * (64 * 1024 + 1))[0], 413)
+            except (ConnectionError, urllib.error.URLError):
+                pass
+            req = urllib.request.Request(self.base + "/translate/v1/usage", headers={"Authorization": "Bearer good"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                self.assertEqual((r.status, json.loads(r.read())["sentencesLimit"]), (200, 1000))
+            self.assertEqual(seen["get"], ("/translate/v1/usage", "Bearer good"))
         finally:
             up.shutdown()
             if old is None: os.environ.pop("IV_TTS_BASE", None)

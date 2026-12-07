@@ -1,0 +1,13 @@
+# 核心依赖（桌面版运行必需）
+Pillow>=10
+
+# ---- 可选依赖（按功能安装，详见 README「运行」一节）----
+# PDF 漫画：       pymupdf
+# rar/cbr 漫画：   rarfile（另需 7-Zip / WinRAR / UnRAR 之一）
+# 视频播放：       python-vlc（另需安装 VLC）
+# 英文实时字幕：   vosk, sounddevice
+# 中文实时字幕：   sherpa-onnx
+# AI 字幕：        faster-whisper, numpy
+# 字幕翻译：       ctranslate2, sentencepiece
+# 终端二维码：     qrcode
+# 打包 exe：       pyinstaller（一键打包.bat 用）
